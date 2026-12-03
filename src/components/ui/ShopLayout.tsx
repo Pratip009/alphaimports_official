@@ -37,7 +37,7 @@ interface IPickProduct {
 // ─── Config (edit here) ───────────────────────────────────────────────────────
 /** Set to null to hide the yellow banner. */
 const ANNOUNCEMENT: { text: string; href: string } | null = {
-  text: "Visit our sister store, AlphaGemstone.com: the same trusted family business, quality and service.",
+  text: "Discover AlphaGemstone.com — our next-generation online store, offering the same trusted quality, exceptional value and dedicated service since 1988.",
   href: "https://www.alphagemstone.com",
 };
 
