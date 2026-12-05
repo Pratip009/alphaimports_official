@@ -21,6 +21,9 @@ export default function ClassicGallery({
   const list = images.filter(Boolean);
   const [active, setActive] = useState(0);
   const [zoom, setZoom] = useState(false);
+  // Real width of the shown photo: small legacy images are displayed at up
+  // to 1.5x their size instead of being stretched soft across the frame.
+  const [natW, setNatW] = useState<number | null>(null);
   const current = list[active];
 
   useEffect(() => {
@@ -50,7 +53,18 @@ export default function ClassicGallery({
       >
         {current ? (
           // eslint-disable-next-line @next/next/no-img-element
-          <img src={optimizedImageUrl(current, { width: 700 })} alt={name} />
+          <img
+            key={current}
+            src={optimizedImageUrl(current, { width: 700 })}
+            alt={name}
+            className={natW ? "is-sized" : undefined}
+            style={natW ? ({ ["--nw" as string]: `${natW}px` } as React.CSSProperties) : undefined}
+            ref={(el) => {
+              // Catch images that finished loading before hydration.
+              if (el?.complete && el.naturalWidth && el.naturalWidth !== natW) setNatW(el.naturalWidth);
+            }}
+            onLoad={(e) => setNatW(e.currentTarget.naturalWidth || null)}
+          />
         ) : (
           <span className="pdc-noimg">No image available</span>
         )}
@@ -64,7 +78,10 @@ export default function ClassicGallery({
             key={src + i}
             type="button"
             className={i === active ? "is-active" : undefined}
-            onClick={() => setActive(i)}
+            onClick={() => {
+              setActive(i);
+              setNatW(null);
+            }}
             aria-label={`Show photo ${i + 1}`}
             aria-pressed={i === active}
           >
@@ -76,7 +93,11 @@ export default function ClassicGallery({
 
       {current && (
         <button type="button" className="pdc-enlarge" onClick={() => setZoom(true)}>
-          <span aria-hidden="true">⊕</span> enlarge
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+            <circle cx="11" cy="11" r="7" />
+            <path d="M21 21l-4.3-4.3M11 8v6M8 11h6" />
+          </svg>
+          Enlarge photo
         </button>
       )}
 

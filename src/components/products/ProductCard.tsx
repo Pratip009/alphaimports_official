@@ -10,6 +10,7 @@ import { useApi } from "@/hooks/useApi";
 import { cartEvents } from "@/hooks/useCart";
 import { buildProductSpecs, type ProductKind } from "@/lib/productSpecs";
 import { isDiamondAlternative } from "@/lib/diamondAlternatives";
+import { parseProductTitle } from "@/lib/productTitle";
 
 export interface ProductCardProps {
   productType?: "watch" | "diamond" | "gemstone";
@@ -562,6 +563,9 @@ export function QuickViewModal({
 }) {
   const [mounted, setMounted] = useState(false);
   const [active, setActive] = useState(0);
+  // Real width of the main photo, so small legacy images are shown at a
+  // modest size instead of being stretched soft.
+  const [mainW, setMainW] = useState<number | null>(null);
   const panelRef = useRef<HTMLDivElement>(null);
   const closeRef = useRef<HTMLButtonElement>(null);
 
@@ -574,6 +578,23 @@ export function QuickViewModal({
   const images = (product.images || []).filter(Boolean).slice(0, 6);
   const lowStock = isAvailable && product.stock <= 3;
   const href = `/products/${product.slug ?? product._id}`;
+  const parsed = parseProductTitle(product.name);
+  const facts = _watch
+    ? []
+    : ([
+        parsed.totalCt && `${parsed.totalCt} total weight`,
+        parsed.pieces,
+        parsed.size,
+        parsed.perStone,
+      ].filter(Boolean) as string[]);
+  const money = (n: number) => {
+    const v = Number(n || 0);
+    const whole = Math.abs(v - Math.round(v)) < 0.005;
+    return `$${v.toLocaleString("en-US", {
+      minimumFractionDigits: whole ? 0 : 2,
+      maximumFractionDigits: whole ? 0 : 2,
+    })}`;
+  };
 
   useEffect(() => {
     setMounted(true);
@@ -661,7 +682,14 @@ export function QuickViewModal({
               alt={product.name}
               className="qv-main-img"
               draggable={false}
+              style={
+                mainW
+                  ? { width: `min(100%, ${Math.round(mainW * 1.5)}px)`, height: "auto" }
+                  : undefined
+              }
+              onLoad={(e) => setMainW(e.currentTarget.naturalWidth || null)}
               onError={(e) => {
+                setMainW(null);
                 if (e.currentTarget.src !== placeholder)
                   e.currentTarget.src = placeholder;
               }}
@@ -679,7 +707,10 @@ export function QuickViewModal({
                   aria-selected={i === active}
                   aria-label={`Photo ${i + 1} of ${images.length}`}
                   className={`qv-thumb ${i === active ? "is-active" : ""}`}
-                  onClick={() => setActive(i)}
+                  onClick={() => {
+                    setActive(i);
+                    setMainW(null);
+                  }}
                 >
                   <img
                     src={optimizedImageUrl(src, { width: 160 })}
@@ -696,21 +727,31 @@ export function QuickViewModal({
         <div className="qv-info">
           <div className="qv-head">
             {kicker && <p className="qv-kicker">{kicker}</p>}
-            <h3 id="qv-title" className="qv-name">
-              {product.name}
+            <h3 id="qv-title" className="qv-name" title={product.name}>
+              {parsed.title}
+              {parsed.title !== product.name && (
+                <span className="qv-sr"> — {product.name}</span>
+              )}
             </h3>
             {subtitle && <p className="qv-subtitle">{subtitle}</p>}
+            {facts.length > 0 && (
+              <ul className="qv-facts" aria-label="Key details">
+                {facts.map((f) => (
+                  <li key={f}>{f}</li>
+                ))}
+              </ul>
+            )}
           </div>
 
           <div className="qv-pricebar">
             <div>
-              <div className="qv-price">
-                ${product.price.toLocaleString()}
+              <div className={`qv-price${hasMsrpSavings ? " is-sale" : ""}`}>
+                {money(product.price)}
                 <span className="qv-cur">USD</span>
               </div>
               {hasMsrpSavings && (
                 <div className="qv-was">
-                  <s>${(product.msrp as number).toLocaleString()}</s>
+                  <s>{money(product.msrp as number)}</s>
                   <span>Save {savingsPct}%</span>
                 </div>
               )}
@@ -729,6 +770,8 @@ export function QuickViewModal({
           </div>
 
           {specs.length > 0 && (
+            <>
+            <h4 className="qv-specs-head">Specifications</h4>
             <dl className="qv-specs">
               {specs.map((row, i) => (
                 <div className="qv-spec" key={i}>
@@ -739,6 +782,7 @@ export function QuickViewModal({
                 </div>
               ))}
             </dl>
+            </>
           )}
 
           {product.description && (
@@ -764,6 +808,9 @@ export function QuickViewModal({
 
             <Link href={href} className="qv-full" onClick={onClose}>
               View full details
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                <path d="M5 12h14M13 6l6 6-6 6" />
+              </svg>
             </Link>
           </div>
         </div>
@@ -1291,18 +1338,26 @@ const PRODUCT_CARD_CSS = `
 
         /* ── Quick View modal ────────────────────────────────────────────
            Portaled to <body>, so every rule is namespaced .qv-* and the
-           overlay carries its own tokens (no dependency on .apc). */
+           overlay carries its own tokens. Styled in the site's classic
+           theme (classic-refine.css): navy + gold, Cormorant titles,
+           3px corners, mist panels, fine gold rules. */
         .qv-overlay {
           --qv-paper: #ffffff;
-          --qv-tray: #f5f3ee;
-          --qv-ink: #1d1c1a;
-          --qv-ink-soft: #57534c;
-          --qv-muted: #7d776c;
-          --qv-line: #e7e2d8;
-          --qv-gold: #86662c;
-          --qv-gold-line: #c9b48a;
-          --qv-avail: #2d7a52;
-          --qv-oxblood: #9c3b45;
+          --qv-mist: var(--ai-mist, #f3f5f9);
+          --qv-ink: var(--ai-ink, #1b2333);
+          --qv-ink-soft: var(--ai-muted, #5b6475);
+          --qv-muted: var(--ai-faint, #8a92a3);
+          --qv-line: var(--ai-line-soft, #e7ebf2);
+          --qv-line-strong: var(--ai-line, #d6dce8);
+          --qv-navy: var(--ai-navy, #1c4874);
+          --qv-navy-dk: var(--ai-navy-dk, #0d2a4a);
+          --qv-gold: var(--ai-gold, #b08d4a);
+          --qv-gold-tx: var(--ai-gold-tx, #7d6224);
+          --qv-gold-line: #d9c48f;
+          --qv-avail: #1d6b3a;
+          --qv-sale: var(--ai-sale, #9b1c2c);
+          --qv-serif: var(--ai-serif, "Cormorant Garamond", Georgia, serif);
+          --qv-sans: var(--ai-sans, "Elms Sans", "Helvetica Neue", Arial, sans-serif);
 
           position: fixed;
           inset: 0;
@@ -1311,33 +1366,38 @@ const PRODUCT_CARD_CSS = `
           align-items: center;
           justify-content: center;
           padding: 24px;
-          background: rgba(29, 28, 26, 0.5);
-          backdrop-filter: blur(3px);
-          -webkit-backdrop-filter: blur(3px);
+          background: rgba(13, 42, 74, 0.55);
+          backdrop-filter: blur(4px);
+          -webkit-backdrop-filter: blur(4px);
           animation: qv-fade 0.22s ease;
-          font-family: 'Elms Sans', system-ui, sans-serif;
+          font-family: var(--qv-sans);
           color: var(--qv-ink);
+          -webkit-font-smoothing: antialiased;
         }
 
         @keyframes qv-fade { from { opacity: 0; } to { opacity: 1; } }
         @keyframes qv-rise {
-          from { opacity: 0; transform: translateY(14px); }
+          from { opacity: 0; transform: translateY(14px) scale(0.985); }
           to { opacity: 1; transform: none; }
         }
-        @keyframes qv-img-in { from { opacity: 0; } to { opacity: 1; } }
+        @keyframes qv-img-in { from { opacity: 0; transform: scale(0.97); } to { opacity: 1; transform: none; } }
         @keyframes qv-rot { to { transform: rotate(360deg); } }
 
         .qv-panel {
           position: relative;
           width: 100%;
-          max-width: 920px;
-          max-height: min(88vh, 720px);
+          max-width: 940px;
+          /* A definite height lets the details column scroll inside the
+             panel (with Add to Cart pinned) instead of being clipped. */
+          height: min(88vh, 680px);
           display: grid;
-          grid-template-columns: minmax(0, 1.05fr) minmax(0, 1fr);
+          grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+          grid-template-rows: minmax(0, 1fr);
           background: var(--qv-paper);
-          border-radius: 6px;
+          border-radius: 3px;
+          border-top: 2px solid var(--qv-gold);
           overflow: hidden;
-          box-shadow: 0 40px 90px -30px rgba(29, 28, 26, 0.45);
+          box-shadow: 0 40px 90px -30px rgba(13, 42, 74, 0.6), 0 2px 8px rgba(13, 42, 74, 0.12);
           animation: qv-rise 0.32s cubic-bezier(0.22, 1, 0.36, 1);
         }
 
@@ -1350,37 +1410,40 @@ const PRODUCT_CARD_CSS = `
           height: 36px;
           display: grid;
           place-items: center;
-          border-radius: 50%;
-          border: 1px solid var(--qv-line);
+          border-radius: 3px;
+          border: 1px solid var(--qv-line-strong);
           background: var(--qv-paper);
-          color: var(--qv-ink-soft);
+          color: var(--qv-navy-dk);
           cursor: pointer;
-          transition: color 0.15s, border-color 0.15s;
+          transition: background 0.15s, color 0.15s, border-color 0.15s;
         }
-        .qv-close:hover { color: var(--qv-ink); border-color: var(--qv-gold-line); }
+        .qv-close:hover { background: var(--qv-navy-dk); border-color: var(--qv-navy-dk); color: #fff; }
 
         .qv-overlay :focus-visible {
-          outline: 2px solid var(--qv-gold);
+          outline: 2px solid var(--qv-navy);
           outline-offset: 2px;
         }
 
-        /* Gallery: the stone sits in a tray framed by loupe corner marks */
+        /* Gallery: the stone sits on a mist tray framed by gold loupe corners */
         .qv-gallery {
           display: flex;
           flex-direction: column;
-          gap: 12px;
-          padding: 20px;
-          background: var(--qv-tray);
+          gap: 14px;
+          padding: 22px;
+          background:
+            radial-gradient(ellipse 70% 60% at 50% 42%, #ffffff 0%, rgba(255,255,255,0) 70%),
+            var(--qv-mist);
+          border-right: 1px solid var(--qv-line);
           min-height: 0;
         }
 
         .qv-tray {
           position: relative;
           flex: 1;
-          min-height: 280px;
+          min-height: 300px;
           display: grid;
           place-items: center;
-          padding: 28px;
+          padding: 40px;
         }
         .qv-tray::before {
           content: "";
@@ -1389,42 +1452,45 @@ const PRODUCT_CARD_CSS = `
           pointer-events: none;
           border: 1px solid var(--qv-gold-line);
           -webkit-mask:
-            linear-gradient(#000 0 0) top left / 22px 22px,
-            linear-gradient(#000 0 0) top right / 22px 22px,
-            linear-gradient(#000 0 0) bottom left / 22px 22px,
-            linear-gradient(#000 0 0) bottom right / 22px 22px;
+            linear-gradient(#000 0 0) top left / 26px 26px,
+            linear-gradient(#000 0 0) top right / 26px 26px,
+            linear-gradient(#000 0 0) bottom left / 26px 26px,
+            linear-gradient(#000 0 0) bottom right / 26px 26px;
           -webkit-mask-repeat: no-repeat;
           mask:
-            linear-gradient(#000 0 0) top left / 22px 22px,
-            linear-gradient(#000 0 0) top right / 22px 22px,
-            linear-gradient(#000 0 0) bottom left / 22px 22px,
-            linear-gradient(#000 0 0) bottom right / 22px 22px;
+            linear-gradient(#000 0 0) top left / 26px 26px,
+            linear-gradient(#000 0 0) top right / 26px 26px,
+            linear-gradient(#000 0 0) bottom left / 26px 26px,
+            linear-gradient(#000 0 0) bottom right / 26px 26px;
           mask-repeat: no-repeat;
         }
 
         .qv-main-img {
           max-width: 100%;
-          max-height: 400px;
+          max-height: 360px;
           object-fit: contain;
           mix-blend-mode: multiply;
-          animation: qv-img-in 0.25s ease;
+          animation: qv-img-in 0.3s ease;
           user-select: none;
         }
 
         .qv-soldtag {
           position: absolute;
-          top: 14px;
-          left: 14px;
-          font-size: 12px;
+          top: 12px;
+          left: 12px;
+          font-size: 10.5px;
           font-weight: 600;
-          color: var(--qv-paper);
-          background: var(--qv-ink);
-          padding: 4px 10px;
-          border-radius: 3px;
+          letter-spacing: 0.08em;
+          text-transform: uppercase;
+          color: #fff;
+          background: var(--qv-navy-dk);
+          padding: 3px 8px;
+          border-radius: 2px;
         }
 
         .qv-thumbs {
           display: flex;
+          justify-content: center;
           gap: 8px;
           overflow-x: auto;
           scrollbar-width: none;
@@ -1433,15 +1499,15 @@ const PRODUCT_CARD_CSS = `
         .qv-thumbs::-webkit-scrollbar { display: none; }
 
         .qv-thumb {
-          flex: 0 0 56px;
-          height: 56px;
-          padding: 4px;
-          border-radius: 4px;
-          border: 1px solid transparent;
+          flex: 0 0 58px;
+          height: 58px;
+          padding: 5px;
+          border-radius: 3px;
+          border: 1px solid var(--qv-line-strong);
           background: var(--qv-paper);
           cursor: pointer;
-          opacity: 0.7;
-          transition: opacity 0.15s, border-color 0.15s;
+          opacity: 0.75;
+          transition: opacity 0.15s, border-color 0.15s, box-shadow 0.15s;
         }
         .qv-thumb img {
           width: 100%;
@@ -1449,8 +1515,12 @@ const PRODUCT_CARD_CSS = `
           object-fit: contain;
           mix-blend-mode: multiply;
         }
-        .qv-thumb:hover { opacity: 1; }
-        .qv-thumb.is-active { opacity: 1; border-color: var(--qv-gold); }
+        .qv-thumb:hover { opacity: 1; border-color: var(--qv-navy); }
+        .qv-thumb.is-active {
+          opacity: 1;
+          border-color: var(--qv-navy-dk);
+          box-shadow: inset 0 -2px 0 var(--qv-gold);
+        }
 
         /* Details column */
         .qv-info {
@@ -1458,61 +1528,93 @@ const PRODUCT_CARD_CSS = `
           flex-direction: column;
           min-height: 0;
           overflow-y: auto;
-          padding: 32px 32px 0;
+          padding: 30px 30px 0;
           overscroll-behavior: contain;
         }
 
-        .qv-head { padding-right: 36px; }
+        .qv-head { padding-right: 40px; }
 
         .qv-kicker {
-          font-size: 13px;
-          font-weight: 500;
-          color: var(--qv-gold);
-          margin: 0 0 6px;
+          margin: 0 0 8px;
+          font-size: 11px;
+          font-weight: 600;
+          letter-spacing: 0.14em;
+          text-transform: uppercase;
+          color: var(--qv-gold-tx);
         }
 
         .qv-name {
           margin: 0;
-          font-size: 26px;
+          font-family: var(--qv-serif) !important;
+          font-variant-numeric: lining-nums;
+          font-size: 32px;
           font-weight: 600;
-          line-height: 1.2;
-          letter-spacing: -0.02em;
-          color: var(--qv-ink);
+          line-height: 1.08;
+          color: var(--qv-navy-dk);
           text-wrap: balance;
+        }
+        .qv-sr {
+          position: absolute; width: 1px; height: 1px; overflow: hidden;
+          clip: rect(0 0 0 0); white-space: nowrap;
         }
 
         .qv-subtitle {
-          margin: 6px 0 0;
-          font-size: 14px;
+          margin: 8px 0 0;
+          font-size: 13.5px;
           color: var(--qv-ink-soft);
+        }
+
+        .qv-facts {
+          display: flex;
+          flex-wrap: wrap;
+          gap: 5px;
+          margin: 12px 0 0;
+          padding: 0;
+          list-style: none;
+        }
+        .qv-facts li {
+          padding: 2px 8px;
+          border-radius: 2px;
+          background: var(--qv-mist);
+          border: 1px solid var(--qv-line);
+          font-size: 12px;
+          line-height: 1.7;
+          color: var(--qv-ink-soft);
+          font-variant-numeric: tabular-nums;
+          white-space: nowrap;
         }
 
         .qv-pricebar {
           margin-top: 20px;
+          padding: 16px 0;
           display: flex;
           align-items: flex-end;
           justify-content: space-between;
           gap: 16px;
           flex-wrap: wrap;
+          border-top: 1px solid var(--qv-line);
+          border-bottom: 1px solid var(--qv-line);
         }
 
         .qv-price {
           font-size: 30px;
           font-weight: 700;
-          letter-spacing: -0.025em;
+          letter-spacing: -0.02em;
           line-height: 1;
-          font-variant-numeric: tabular-nums;
+          color: var(--qv-navy-dk);
+          font-variant-numeric: tabular-nums lining-nums;
         }
+        .qv-price.is-sale { color: var(--qv-sale); }
         .qv-cur {
           margin-left: 6px;
-          font-size: 13px;
-          font-weight: 500;
-          letter-spacing: 0;
+          font-size: 12px;
+          font-weight: 600;
+          letter-spacing: 0.08em;
           color: var(--qv-muted);
         }
 
         .qv-was {
-          margin-top: 6px;
+          margin-top: 8px;
           display: flex;
           align-items: center;
           gap: 8px;
@@ -1523,8 +1625,14 @@ const PRODUCT_CARD_CSS = `
           text-decoration-thickness: 1px;
         }
         .qv-was span {
+          padding: 1px 7px;
+          border-radius: 2px;
+          font-size: 10.5px;
           font-weight: 600;
-          color: var(--qv-oxblood);
+          letter-spacing: 0.08em;
+          text-transform: uppercase;
+          color: #fff;
+          background: var(--qv-sale);
         }
 
         .qv-stock {
@@ -1532,7 +1640,7 @@ const PRODUCT_CARD_CSS = `
           display: inline-flex;
           align-items: center;
           gap: 7px;
-          font-size: 13px;
+          font-size: 12.5px;
           font-weight: 600;
           color: var(--qv-avail);
         }
@@ -1542,39 +1650,50 @@ const PRODUCT_CARD_CSS = `
           height: 7px;
           border-radius: 50%;
           background: currentColor;
+          box-shadow: 0 0 0 3px color-mix(in srgb, currentColor 18%, transparent);
         }
-        .qv-stock.is-low { color: var(--qv-oxblood); }
+        .qv-stock.is-low { color: #a14a00; }
         .qv-stock.is-out { color: var(--qv-muted); }
 
-        /* Grading-report spec list: label …… value */
+        /* Specifications: navy header strip like the product page */
+        .qv-specs-head {
+          margin: 22px 0 0;
+          padding: 7px 12px;
+          border-radius: 3px 3px 0 0;
+          background: var(--qv-navy-dk);
+          box-shadow: inset 0 -2px 0 var(--qv-gold);
+          color: #fff;
+          font-family: var(--qv-sans);
+          font-size: 11.5px;
+          font-weight: 600;
+          letter-spacing: 0.1em;
+          text-transform: uppercase;
+        }
         .qv-specs {
-          margin: 24px 0 0;
-          padding: 16px 0 0;
-          border-top: 1px solid var(--qv-ink);
+          margin: 0;
+          padding: 0;
+          border: 1px solid var(--qv-line);
+          border-top: 0;
+          border-radius: 0 0 3px 3px;
         }
         .qv-spec {
           display: flex;
           align-items: baseline;
-          gap: 8px;
-          padding: 5px 0;
-          font-size: 13.5px;
+          justify-content: space-between;
+          gap: 16px;
+          padding: 7px 12px;
+          font-size: 13px;
+          border-bottom: 1px solid var(--qv-line);
         }
+        .qv-spec:nth-child(even) { background: #fafbfd; }
+        .qv-spec:last-child { border-bottom: 0; }
         .qv-spec dt {
           flex-shrink: 0;
           color: var(--qv-ink-soft);
         }
-        .qv-spec::after {
-          content: "";
-          order: 1;
-          flex: 1;
-          min-width: 16px;
-          border-bottom: 1px dotted var(--qv-gold-line);
-          transform: translateY(-4px);
-        }
         .qv-spec dd {
-          order: 2;
           margin: 0;
-          max-width: 60%;
+          max-width: 62%;
           font-weight: 600;
           text-align: right;
           color: var(--qv-ink);
@@ -1583,9 +1702,9 @@ const PRODUCT_CARD_CSS = `
         .qv-spec dd.is-hl { color: var(--qv-avail); }
 
         .qv-desc {
-          margin: 20px 0 0;
-          font-size: 14px;
-          line-height: 1.6;
+          margin: 18px 0 0;
+          font-size: 13.5px;
+          line-height: 1.65;
           color: var(--qv-ink-soft);
           max-width: 60ch;
           display: -webkit-box;
@@ -1611,9 +1730,10 @@ const PRODUCT_CARD_CSS = `
         .qv-stepper {
           display: flex;
           align-items: center;
-          border: 1px solid var(--qv-line);
-          border-radius: 4px;
-          height: 48px;
+          border: 1px solid #b9c1d0;
+          border-radius: 3px;
+          height: 46px;
+          background: #fff;
         }
         .qv-stepper button {
           width: 40px;
@@ -1622,38 +1742,46 @@ const PRODUCT_CARD_CSS = `
           place-items: center;
           background: none;
           border: 0;
-          color: var(--qv-ink);
+          color: var(--qv-navy-dk);
           cursor: pointer;
+          transition: background 0.15s;
         }
-        .qv-stepper button:disabled { color: #c9c4ba; cursor: not-allowed; }
+        .qv-stepper button:hover:not(:disabled) { background: var(--qv-mist); }
+        .qv-stepper button:disabled { color: #c3c9d6; cursor: not-allowed; }
         .qv-stepper output {
           min-width: 28px;
           text-align: center;
           font-size: 15px;
           font-weight: 600;
+          color: var(--qv-ink);
           font-variant-numeric: tabular-nums;
         }
 
         .qv-add {
           flex: 1;
-          height: 48px;
+          height: 46px;
           display: inline-flex;
           align-items: center;
           justify-content: center;
           gap: 8px;
-          border: 0;
-          border-radius: 4px;
-          background: var(--qv-ink);
+          border: 1px solid var(--qv-navy-dk);
+          border-radius: 3px;
+          background: var(--qv-navy);
           color: #fff;
           font: inherit;
-          font-size: 15px;
+          font-size: 13px;
           font-weight: 600;
+          letter-spacing: 0.08em;
+          text-transform: uppercase;
           cursor: pointer;
-          transition: background 0.18s;
+          transition: background 0.18s, box-shadow 0.18s;
         }
-        .qv-add:hover:not(:disabled) { background: #3a3833; }
+        .qv-add:hover:not(:disabled) {
+          background: var(--qv-navy-dk);
+          box-shadow: inset 0 -2px 0 var(--qv-gold);
+        }
         .qv-add:disabled { cursor: progress; opacity: 0.85; }
-        .qv-add.is-added { background: var(--qv-avail); }
+        .qv-add.is-added { background: var(--qv-avail); border-color: var(--qv-avail); }
 
         .qv-spin {
           width: 14px;
@@ -1671,7 +1799,7 @@ const PRODUCT_CARD_CSS = `
           color: var(--qv-ink-soft);
         }
         .qv-note-ok { color: var(--qv-ink); }
-        .qv-note-err { color: var(--qv-oxblood); }
+        .qv-note-err { color: var(--qv-sale); }
 
         .qv-textbtn {
           background: none;
@@ -1679,38 +1807,44 @@ const PRODUCT_CARD_CSS = `
           padding: 0;
           font: inherit;
           font-weight: 600;
-          color: var(--qv-gold);
+          color: var(--qv-navy);
           text-decoration: underline;
+          text-decoration-color: var(--qv-gold);
           text-underline-offset: 3px;
           cursor: pointer;
         }
 
         .qv-full {
-          display: inline-block;
+          display: inline-flex;
+          align-items: center;
+          gap: 6px;
           margin-top: 14px;
-          font-size: 14px;
+          font-size: 13.5px;
           font-weight: 600;
-          color: var(--qv-ink);
+          color: var(--qv-navy);
           text-decoration: underline;
-          text-decoration-color: var(--qv-gold-line);
+          text-decoration-color: var(--qv-gold);
+          text-decoration-thickness: 1px;
           text-underline-offset: 4px;
-          transition: text-decoration-color 0.15s;
+          transition: color 0.15s, gap 0.2s;
         }
-        .qv-full:hover { text-decoration-color: var(--qv-gold); }
+        .qv-full:hover { color: var(--qv-navy-dk); gap: 9px; }
 
         @media (max-width: 760px) {
           .qv-overlay { padding: 0; align-items: flex-end; }
           .qv-panel {
             grid-template-columns: 1fr;
             grid-template-rows: auto minmax(0, 1fr);
+            height: auto;
             max-height: 94vh;
-            border-radius: 12px 12px 0 0;
+            border-radius: 6px 6px 0 0;
           }
-          .qv-gallery { padding: 14px; gap: 10px; }
-          .qv-tray { min-height: 200px; padding: 16px; }
-          .qv-main-img { max-height: 230px; }
-          .qv-info { padding: 22px 20px 0; }
-          .qv-name { font-size: 22px; }
+          .qv-gallery { padding: 14px; gap: 10px; border-right: 0; border-bottom: 1px solid var(--qv-line); }
+          .qv-tray { min-height: 200px; padding: 22px; }
+          .qv-main-img { max-height: 220px; }
+          .qv-thumb { flex-basis: 48px; height: 48px; }
+          .qv-info { padding: 20px 18px 0; }
+          .qv-name { font-size: 26px; }
           .qv-price { font-size: 26px; }
           .qv-actions { padding-bottom: calc(18px + env(safe-area-inset-bottom, 0px)); }
         }
